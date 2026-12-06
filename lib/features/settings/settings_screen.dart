@@ -151,8 +151,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   : Text('جلسة ${_students[i]['period']}'),
               value: _students[i]['enabled'] != false,
               // عند إيقاف التذكير العام لا معنى لإعداد كل طالب
-              onChanged: !_reminders ||
-                      _savingStudents.contains(
+              onChanged: _savingStudents.contains(
                           (_students[i]['student_user_id'] as num?)?.toInt())
                   ? null
                   : (v) => _setStudentEnabled(i, v),
@@ -165,11 +164,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        const SizedBox(height: 24),
         const Padding(
           padding: EdgeInsetsDirectional.only(start: 4, bottom: 4),
           child: Text(
-            'تنبيهات كل طالب',
+            'تنبيهات الطلاب',
             style: TextStyle(
               fontSize: 15,
               fontWeight: FontWeight.bold,
@@ -177,13 +175,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
             ),
           ),
         ),
-        Padding(
-          padding: const EdgeInsetsDirectional.only(start: 4, bottom: 8),
+        const Padding(
+          padding: EdgeInsetsDirectional.only(start: 4, bottom: 8),
           child: Text(
-            _reminders
-                ? 'أوقف التنبيه عن طالب معيّن: لا يصلك إشعار دخوله، ولا يُذكر في تذكير وقت الجلسة'
-                : 'فعّل «تذكير مواعيد الجلسات» أعلاه للتحكم في تنبيهات كل طالب',
-            style: const TextStyle(fontSize: 12, color: Colors.grey),
+            'يصلك تنبيه عند حلول وقت الجلسة وعند دخول كل طالب. '
+            'أوقف التنبيه عن طالب معيّن فلا يصلك إشعار دخوله ولا يُذكر في تذكير وقت الجلسة. '
+            'تنبيهات الطالب نفسه لا تتأثر.',
+            style: TextStyle(fontSize: 12, color: Colors.grey),
           ),
         ),
         Card(
@@ -222,39 +220,40 @@ class _SettingsScreenState extends State<SettingsScreen> {
               : ListView(
                   padding: const EdgeInsets.all(16),
                   children: [
-                    const Padding(
-                      padding: EdgeInsetsDirectional.only(start: 4, bottom: 8),
-                      child: Text(
-                        'التنبيهات',
-                        style: TextStyle(
-                          fontSize: 15,
-                          fontWeight: FontWeight.bold,
-                          color: Colors.grey,
+                    // المقرئ: لا مفتاح عام، بل مفتاح لكل طالب
+                    if (_role == 'teacher')
+                      _buildStudentsSection()
+                    else ...[
+                      const Padding(
+                        padding:
+                            EdgeInsetsDirectional.only(start: 4, bottom: 8),
+                        child: Text(
+                          'التنبيهات',
+                          style: TextStyle(
+                            fontSize: 15,
+                            fontWeight: FontWeight.bold,
+                            color: Colors.grey,
+                          ),
                         ),
                       ),
-                    ),
-                    Card(
-                      elevation: 0,
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(16),
-                        side: BorderSide(color: Colors.grey.shade200),
-                      ),
-                      child: SwitchListTile(
-                        secondary: const Icon(Icons.notifications_outlined),
-                        title: const Text(
-                          'تذكير مواعيد الجلسات',
-                          style: TextStyle(fontWeight: FontWeight.w700),
+                      Card(
+                        elevation: 0,
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(16),
+                          side: BorderSide(color: Colors.grey.shade200),
                         ),
-                        subtitle: Text(
-                          _role == 'teacher'
-                              ? 'تنبيه عند حلول وقت الجلسة وعند دخول كل طالب'
-                              : 'تنبيه عند حلول وقت جلستك',
+                        child: SwitchListTile(
+                          secondary: const Icon(Icons.notifications_outlined),
+                          title: const Text(
+                            'تذكير مواعيد الجلسات',
+                            style: TextStyle(fontWeight: FontWeight.w700),
+                          ),
+                          subtitle: const Text('تنبيه عند حلول وقت جلستك'),
+                          value: _reminders,
+                          onChanged: _saving ? null : _setReminders,
                         ),
-                        value: _reminders,
-                        onChanged: _saving ? null : _setReminders,
                       ),
-                    ),
-                    if (_role == 'teacher') _buildStudentsSection(),
+                    ],
                   ],
                 ),
     );
