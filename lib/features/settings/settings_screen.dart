@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../core/network/api_client.dart';
+import '../../core/services/biometric_service.dart';
 
 class SettingsScreen extends StatefulWidget {
   const SettingsScreen({super.key});
@@ -20,6 +21,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
   List<Map<String, dynamic>> _students = [];
   bool _studentsError = false;
   final Set<int> _savingStudents = {};
+
+  // الدخول بالبصمة (على هذا الجهاز)
+  String _email = '';
+  String? _bioLabel;
+  bool _bioEnabled = false;
+  bool _bioSaving = false;
 
   @override
   void initState() {
@@ -42,7 +49,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
       setState(() {
         _role = user?['role']?.toString() ?? '';
         _reminders = user?['session_reminders'] != false;
+        _email = user?['email']?.toString() ?? '';
       });
+      await _loadBiometric();
       if (_role == 'teacher') await _loadStudents();
     } catch (_) {
       if (!mounted) return;
@@ -77,6 +86,118 @@ class _SettingsScreenState extends State<SettingsScreen> {
     } finally {
       if (mounted) setState(() => _saving = false);
     }
+  }
+
+  Future<void> _loadBiometric() async {
+    if (!BiometricService.roles.contains(_role) || _email.isEmpty) return;
+    final label = await BiometricService.availableLabel();
+    final enabled = await BiometricService.enabledEmail() == _email;
+    if (!mounted) return;
+    setState(() {
+      _bioLabel = label;
+      _bioEnabled = enabled;
+    });
+  }
+
+  Future<void> _setBiometric(bool enabled) async {
+    if (_bioSaving) return;
+    setState(() => _bioSaving = true);
+    try {
+      if (!enabled) {
+        await BiometricService.disable();
+        await BiometricService.markDeclined(_email);
+        if (mounted) setState(() => _bioEnabled = false);
+        return;
+      }
+      final password = await _askPassword();
+      if (password == null || password.isEmpty) return;
+      final ok = await BiometricService.enable(_email, password);
+      if (!mounted) return;
+      setState(() => _bioEnabled = ok);
+      if (!ok) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('لم يتم التفعيل، حاول مرة أخرى')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _bioSaving = false);
+    }
+  }
+
+  /// كلمة المرور تُحفظ مع البصمة؛ إن كانت خاطئة يُطلب كتابتها عند أول دخول بالبصمة
+  Future<String?> _askPassword() async {
+    final controller = TextEditingController();
+    final result = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('تفعيل الدخول ب${_bioLabel ?? 'البصمة'}'),
+        content: TextField(
+          controller: controller,
+          obscureText: true,
+          autofocus: true,
+          decoration: const InputDecoration(
+            labelText: 'كلمة المرور الحالية',
+            border: OutlineInputBorder(),
+          ),
+          onSubmitted: (v) => Navigator.of(ctx).pop(v),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: const Text('إلغاء'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(controller.text),
+            child: const Text('متابعة'),
+          ),
+        ],
+      ),
+    );
+    // بعد انتهاء حركة إغلاق النافذة
+    Future.delayed(const Duration(milliseconds: 400), controller.dispose);
+    return result;
+  }
+
+  Widget _buildBiometricSection() {
+    final label = _bioLabel!;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 20),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Padding(
+            padding: EdgeInsetsDirectional.only(start: 4, bottom: 8),
+            child: Text(
+              'الأمان',
+              style: TextStyle(
+                fontSize: 15,
+                fontWeight: FontWeight.bold,
+                color: Colors.grey,
+              ),
+            ),
+          ),
+          Card(
+            elevation: 0,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(16),
+              side: BorderSide(color: Colors.grey.shade200),
+            ),
+            child: SwitchListTile(
+              secondary: Icon(
+                label.contains('الوجه') ? Icons.face : Icons.fingerprint,
+              ),
+              title: Text(
+                'الدخول ب$label',
+                style: const TextStyle(fontWeight: FontWeight.w700),
+              ),
+              subtitle: const Text('بدل كتابة كلمة المرور، على هذا الجهاز'),
+              value: _bioEnabled,
+              onChanged: _bioSaving ? null : _setBiometric,
+            ),
+          ),
+        ],
+      ),
+    );
   }
 
   Future<void> _loadStudents() async {
@@ -220,6 +341,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               : ListView(
                   padding: const EdgeInsets.all(16),
                   children: [
+                    if (_bioLabel != null) _buildBiometricSection(),
                     // المقرئ: لا مفتاح عام، بل مفتاح لكل طالب
                     if (_role == 'teacher')
                       _buildStudentsSection()

@@ -18,6 +18,7 @@ import 'teacher_students_screen.dart';
 import 'teacher_messages_screen.dart';
 import 'teacher_sessions_screen.dart';
 import '../../core/services/review_service.dart';
+import '../../core/services/biometric_service.dart';
 import 'teacher_schedule_screen.dart';
 
 class TeacherHomeShell extends StatefulWidget {
@@ -161,6 +162,8 @@ class _TeacherHomeShellState extends State<TeacherHomeShell>
       await FirebaseMessaging.instance.deleteToken();
     } catch (_) {}
     await SessionStorage.clear();
+    // الحساب حُذف: لا معنى لبيانات الدخول بالبصمة
+    await BiometricService.disable();
     if (!mounted) return;
     Navigator.of(context).pushAndRemoveUntil(
       MaterialPageRoute(builder: (_) => const LoginScreen()),

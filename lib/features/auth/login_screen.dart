@@ -17,6 +17,7 @@ import '../../core/notifications/push_notification_service.dart';
 import '../../core/utils/device_info_helper.dart';
 import '../../core/utils/update_checker.dart';
 import '../../core/utils/battery_optimization_helper.dart';
+import '../../core/services/biometric_service.dart';
 
 class LoginScreen extends StatefulWidget {
   const LoginScreen({super.key});
@@ -34,6 +35,14 @@ class _LoginScreenState extends State<LoginScreen>
   bool _checkingSchoolFull = false;
   String? _error;
   String? _success;
+
+  // الدخول بالبصمة
+  String? _bioLabel; // «بصمة الوجه» / «بصمة الإصبع» / «البصمة»، null = غير متاح
+  String? _bioEmail; // البريد المفعّلة له البصمة على هذا الجهاز
+  bool _viaBiometric = false; // الدخول الجاري بدأ من البصمة لا من الكتابة
+  late final Future<void> _staleCleared;
+  // نافذة البصمة تلقائيًا عند أول فتح للتطبيق فقط (لا بعد تسجيل الخروج)
+  static bool _autoPromptDone = false;
 
   late final AnimationController _introController;
   late final Animation<double> _fadeAnim;
@@ -84,7 +93,8 @@ class _LoginScreenState extends State<LoginScreen>
 
     // إذا كانت هناك جلسة سابقة لم تُغلق بشكل صحيح، امسح الـ token من السيرفر
     // حتى لا يُمنع المستخدم من الدخول على جهاز آخر لاحقاً
-    _clearStaleSession();
+    _staleCleared = _clearStaleSession();
+    _initBiometric();
 
     // قبل أن يملأ أحد نموذج الدخول أو التسجيل بنسخة قديمة
     Future.delayed(const Duration(seconds: 1), () => UpdateChecker.check());
@@ -101,6 +111,71 @@ class _LoginScreenState extends State<LoginScreen>
         options: Options(contentType: Headers.formUrlEncodedContentType),
       );
     } catch (_) {}
+  }
+
+  Future<void> _initBiometric() async {
+    final label = await BiometricService.availableLabel();
+    final email = label == null ? null : await BiometricService.enabledEmail();
+    if (!mounted) return;
+    setState(() {
+      _bioLabel = label;
+      _bioEmail = email;
+    });
+    if (email == null) return;
+    if (_emailController.text.isEmpty) _emailController.text = email;
+    if (!_autoPromptDone) {
+      _autoPromptDone = true;
+      // بعد ظهور الصفحة، حتى لا تغطي النافذة حركة الشعار
+      await Future.delayed(const Duration(milliseconds: 700));
+      if (mounted && !_loading) _biometricLogin();
+    }
+  }
+
+  Future<void> _biometricLogin() async {
+    if (_loading) return;
+    final creds = await BiometricService.unlock();
+    if (creds == null || !mounted) return;
+    _emailController.text = creds.email;
+    _passwordController.text = creds.password;
+    _viaBiometric = true;
+    await _login();
+  }
+
+  /// دخول بكتابة كلمة المرور (الزر أو Enter)
+  void _manualLogin() {
+    _viaBiometric = false;
+    _login();
+  }
+
+  /// بعد دخول ناجح بكلمة المرور: عرض تفعيل البصمة مرة واحدة، أو تحديث المحفوظ
+  Future<void> _afterPasswordLogin(
+    String email,
+    String password,
+    String? role,
+  ) async {
+    if (_viaBiometric) return;
+    if (!await BiometricService.shouldOffer(email, role)) {
+      await BiometricService.refreshPassword(email, password);
+      return;
+    }
+    if (!mounted) return;
+    final label = _bioLabel ?? 'البصمة';
+    final ok = await AppDialogs.showConfirm(
+      context: context,
+      title: 'الدخول ب$label',
+      message:
+          'هل تريد الدخول في المرات القادمة ب$label بدل كتابة كلمة المرور؟\n\n'
+          'تُحفظ بيانات الدخول مشفّرة على هذا الجهاز فقط، ويمكنك إيقاف ذلك من الإعدادات.',
+      confirmText: 'تفعيل',
+      cancelText: 'ليس الآن',
+      icon: label.contains('الوجه') ? Icons.face : Icons.fingerprint,
+      iconColor: Colors.teal,
+    );
+    if (ok) {
+      await BiometricService.enable(email, password);
+    } else {
+      await BiometricService.markDeclined(email);
+    }
   }
 
   Future<void> _login({bool force = false}) async {
@@ -120,6 +195,9 @@ class _LoginScreenState extends State<LoginScreen>
       _error = null;
       _success = null;
     });
+
+    // لا يسبق الدخولُ الجديد خروجَ الجلسة القديمة (وإلا يمسح logout الرمز الجديد)
+    await _staleCleared;
 
     final deviceName = await DeviceInfoHelper.getDeviceName();
     final deviceId = await DeviceInfoHelper.getDeviceId();
@@ -149,6 +227,9 @@ class _LoginScreenState extends State<LoginScreen>
         if (!mounted) return;
 
         await BatteryOptimizationHelper.checkAndPrompt(context);
+        if (!mounted) return;
+
+        await _afterPasswordLogin(email, password, role?.toString());
         if (!mounted) return;
 
         if (role == 'student') {
@@ -224,7 +305,16 @@ class _LoginScreenState extends State<LoginScreen>
         return;
       }
 
-      if (e.response?.statusCode == 401) {
+      if (e.response?.statusCode == 401 && _viaBiometric) {
+        // غالبًا تغيّرت كلمة المرور: أوقف البصمة واطلب الكتابة مرة واحدة
+        await BiometricService.disable();
+        _passwordController.clear();
+        _viaBiometric = false;
+        if (mounted) setState(() => _bioEmail = null);
+        message =
+            'تعذّر الدخول بالبصمة، ربما تغيّرت كلمة المرور. '
+            'أدخلها مرة واحدة ليُعرض عليك تفعيل البصمة من جديد.';
+      } else if (e.response?.statusCode == 401) {
         message = 'بيانات الدخول غير صحيحة';
       } else if (e.response?.data is Map) {
         message = e.response?.data['message']?.toString() ?? message;
@@ -607,7 +697,7 @@ class _LoginScreenState extends State<LoginScreen>
                           ),
                           onSubmitted: (_) {
                             if (!_loading) {
-                              _login();
+                              _manualLogin();
                             }
                           },
                         ),
@@ -651,7 +741,7 @@ class _LoginScreenState extends State<LoginScreen>
                           child: ElevatedButton(
                             onPressed: (_loading || _checkingSchoolFull)
                                 ? null
-                                : _login,
+                                : _manualLogin,
                             child: _loading
                                 ? const SizedBox(
                                     width: 20,
@@ -663,6 +753,24 @@ class _LoginScreenState extends State<LoginScreen>
                                 : const Text('دخول'),
                           ),
                         ),
+
+                        if (_bioLabel != null && _bioEmail != null) ...[
+                          const SizedBox(height: 10),
+                          SizedBox(
+                            width: double.infinity,
+                            child: OutlinedButton.icon(
+                              onPressed: (_loading || _checkingSchoolFull)
+                                  ? null
+                                  : _biometricLogin,
+                              icon: Icon(
+                                _bioLabel!.contains('الوجه')
+                                    ? Icons.face
+                                    : Icons.fingerprint,
+                              ),
+                              label: Text('الدخول ب$_bioLabel'),
+                            ),
+                          ),
+                        ],
 
                         const SizedBox(height: 18),
                         const Divider(),

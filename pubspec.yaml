@@ -2,7 +2,7 @@ name: quran_app
 description: "A Quran learning app."
 publish_to: 'none'
 
-version: 1.8.4+27
+version: 1.8.5+28
 
 environment:
   sdk: ^3.10.4
@@ -35,6 +35,10 @@ dependencies:
   device_info_plus: ^13.1.0
   wakelock_plus: 1.6.1 # 1.7.0 لا يُترجم على Android مع Kotlin الحالي
   in_app_review: ^2.0.12
+  local_auth: ^3.0.2
+  flutter_secure_storage: ^11.2.0
+  local_auth_android: ^2.3.2
+  local_auth_darwin: ^2.0.5
   
   
 dev_dependencies:

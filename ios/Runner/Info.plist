@@ -6,8 +6,6 @@
 	<true/>
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
-	<key>ITSAppUsesNonExemptEncryption</key>
-	<false/>
 	<key>CFBundleDisplayName</key>
 	<string>مقرأة التيسير</string>
 	<key>CFBundleExecutable</key>
@@ -26,12 +24,16 @@
 	<string>????</string>
 	<key>CFBundleVersion</key>
 	<string>$(FLUTTER_BUILD_NUMBER)</string>
+	<key>ITSAppUsesNonExemptEncryption</key>
+	<false/>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 	<key>LSSupportsOpeningDocumentsInPlace</key>
 	<true/>
 	<key>NSCameraUsageDescription</key>
 	<string>نحتاج إلى الكاميرا للمشاركة المرئية في جلسات القراءة.</string>
+	<key>NSFaceIDUsageDescription</key>
+	<string>نستخدم بصمة الوجه لتسجيل دخولك إلى حسابك بسرعة وأمان بدل كتابة كلمة المرور.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>نحتاج إلى الميكروفون للمشاركة الصوتية في جلسات القراءة.</string>
 	<key>UIApplicationSceneManifest</key>
