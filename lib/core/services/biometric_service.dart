@@ -96,6 +96,18 @@ class BiometricService {
     } catch (_) {}
   }
 
+  /// بعد تغيير البريد: البصمة تبقى مفعّلة للبريد الجديد
+  static Future<void> updateEmail(String oldEmail, String newEmail) async {
+    if (await enabledEmail() != oldEmail) return;
+    try {
+      await _secure.write(key: _kEmail, value: newEmail);
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_kEnabledEmail, newEmail);
+    } catch (_) {
+      await disable();
+    }
+  }
+
   static Future<void> disable() async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove(_kEnabledEmail);
@@ -106,10 +118,12 @@ class BiometricService {
   }
 
   /// البصمة ← بيانات الدخول المحفوظة. null عند الإلغاء أو الفشل.
-  static Future<({String email, String password})?> unlock() async {
+  static Future<({String email, String password})?> unlock({
+    String reason = 'سجّل دخولك إلى مقرأة التيسير',
+  }) async {
     final email = await enabledEmail();
     if (email == null) return null;
-    if (!await authenticate('سجّل دخولك إلى مقرأة التيسير')) return null;
+    if (!await authenticate(reason)) return null;
     try {
       final pass = await _secure.read(key: _kPassword);
       if (pass == null || pass.isEmpty) return null;

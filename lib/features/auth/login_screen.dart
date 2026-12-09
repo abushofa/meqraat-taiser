@@ -18,6 +18,7 @@ import '../../core/utils/device_info_helper.dart';
 import '../../core/utils/update_checker.dart';
 import '../../core/utils/battery_optimization_helper.dart';
 import '../../core/services/biometric_service.dart';
+import '../profile/account_security_screens.dart';
 
 class LoginScreen extends StatefulWidget {
   const LoginScreen({super.key});
@@ -139,6 +140,22 @@ class _LoginScreenState extends State<LoginScreen>
     _passwordController.text = creds.password;
     _viaBiometric = true;
     await _login();
+  }
+
+  Future<void> _openForgotPassword() async {
+    final message = await Navigator.of(context).push<String>(
+      MaterialPageRoute(
+        builder: (_) => ForgotPasswordScreen(
+          initialEmail: _emailController.text.trim(),
+        ),
+      ),
+    );
+    if (message == null || !mounted) return;
+    _passwordController.clear();
+    setState(() {
+      _success = message;
+      _error = null;
+    });
   }
 
   /// دخول بكتابة كلمة المرور (الزر أو Enter)
@@ -702,7 +719,15 @@ class _LoginScreenState extends State<LoginScreen>
                           },
                         ),
 
-                        const SizedBox(height: 16),
+                        Align(
+                          alignment: AlignmentDirectional.centerEnd,
+                          child: TextButton(
+                            onPressed: _loading ? null : _openForgotPassword,
+                            child: const Text('نسيت كلمة المرور؟'),
+                          ),
+                        ),
+
+                        const SizedBox(height: 4),
 
                         if (_error != null)
                           Container(

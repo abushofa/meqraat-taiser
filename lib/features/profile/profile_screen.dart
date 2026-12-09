@@ -6,6 +6,7 @@ import '../../core/utils/app_labels.dart';
 import '../../core/widgets/app_dialogs.dart';
 import '../../core/widgets/period_times_card.dart';
 import '../../core/ui/app_snackbar.dart';
+import 'account_security_screens.dart';
 
 class ProfileScreen extends StatefulWidget {
   const ProfileScreen({super.key});
@@ -111,6 +112,38 @@ class _ProfileScreenState extends State<ProfileScreen> {
     if (updated == true) {
       await _loadProfile();
     }
+  }
+
+  Future<void> _openSecurity(Widget screen) async {
+    final changed = await Navigator.push<bool>(
+      context,
+      MaterialPageRoute(builder: (_) => screen),
+    );
+    if (changed == true) await _loadProfile();
+  }
+
+  Widget _buildSecuritySection(String email) {
+    return _sectionCard(
+      title: 'الأمان',
+      icon: Icons.lock_outline,
+      children: [
+        ListTile(
+          contentPadding: EdgeInsets.zero,
+          leading: const Icon(Icons.password, color: Colors.teal),
+          title: const Text('تغيير كلمة المرور'),
+          trailing: const Icon(Icons.chevron_left),
+          onTap: () => _openSecurity(ChangePasswordScreen(email: email)),
+        ),
+        const Divider(height: 1),
+        ListTile(
+          contentPadding: EdgeInsets.zero,
+          leading: const Icon(Icons.alternate_email, color: Colors.teal),
+          title: const Text('تغيير البريد الإلكتروني'),
+          trailing: const Icon(Icons.chevron_left),
+          onTap: () => _openSecurity(ChangeEmailScreen(email: email)),
+        ),
+      ],
+    );
   }
 
   Widget _infoTile(String label, String value) {
@@ -301,6 +334,10 @@ class _ProfileScreenState extends State<ProfileScreen> {
                         icon: Icons.badge_outlined,
                         children: _buildExtraSection(role, extra),
                       ),
+                      if ((user?['email']?.toString() ?? '').isNotEmpty) ...[
+                        const SizedBox(height: 16),
+                        _buildSecuritySection(user!['email'].toString()),
+                      ],
                       if (_canEdit(role)) ...[
                         const SizedBox(height: 16),
                         SizedBox(
