@@ -23,7 +23,8 @@ class BiometricService {
   static const _kEmail = 'bio_email';
   static const _kPassword = 'bio_password';
   static const _kEnabledEmail = 'bio_enabled_email';
-  static const _kDeclinedEmail = 'bio_declined_email';
+  // «لا تسألني مجددًا» (المفتاح القديم bio_declined_email كان يُحفظ مع «ليس الآن» فيُهمل)
+  static const _kDeclinedEmail = 'bio_never_ask_email';
 
   /// الأدوار التي يُعرض عليها الدخول بالبصمة
   static const roles = {'student', 'teacher'};

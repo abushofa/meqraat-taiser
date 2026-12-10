@@ -177,20 +177,42 @@ class _LoginScreenState extends State<LoginScreen>
     }
     if (!mounted) return;
     final label = _bioLabel ?? 'البصمة';
-    final ok = await AppDialogs.showConfirm(
+    // «ليس الآن» يعيد السؤال في الدخول القادم؛ «لا تسألني مجددًا» يوقفه (يبقى التفعيل من الإعدادات)
+    final choice = await showDialog<String>(
       context: context,
-      title: 'الدخول ب$label',
-      message:
+      barrierDismissible: false,
+      builder: (ctx) => AlertDialog(
+        icon: Icon(
+          label.contains('الوجه') ? Icons.face : Icons.fingerprint,
+          color: Colors.teal,
+          size: 40,
+        ),
+        title: Text('الدخول ب$label'),
+        content: Text(
           'هل تريد الدخول في المرات القادمة ب$label بدل كتابة كلمة المرور؟\n\n'
           'تُحفظ بيانات الدخول مشفّرة على هذا الجهاز فقط، ويمكنك إيقاف ذلك من الإعدادات.',
-      confirmText: 'تفعيل',
-      cancelText: 'ليس الآن',
-      icon: label.contains('الوجه') ? Icons.face : Icons.fingerprint,
-      iconColor: Colors.teal,
+          style: const TextStyle(height: 1.6),
+        ),
+        actionsOverflowDirection: VerticalDirection.up,
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop('never'),
+            child: const Text('لا تسألني مجددًا'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop('later'),
+            child: const Text('ليس الآن'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop('enable'),
+            child: const Text('تفعيل'),
+          ),
+        ],
+      ),
     );
-    if (ok) {
+    if (choice == 'enable') {
       await BiometricService.enable(email, password);
-    } else {
+    } else if (choice == 'never') {
       await BiometricService.markDeclined(email);
     }
   }
