@@ -209,9 +209,19 @@ class _AdminHomeShellState extends State<AdminHomeShell> {
         AppSettingsService.reset();
         _scaffoldKey.currentState?.closeDrawer();
         if (mounted) AppSnackBar.info(context, 'تم حفظ الإعدادات.');
+      } else if (mounted) {
+        AppSnackBar.error(context, 'لم تُحفظ الإعدادات، حاول مرة أخرى.');
       }
-    } catch (_) {}
-    setState(() => _drawerSaving = false);
+    } catch (e) {
+      // كان الخطأ يُبتلع بصمت فيبدو الحفظ ناجحًا
+      if (mounted) {
+        final msg = e is DioException && e.response?.data is Map
+            ? e.response!.data['message']?.toString()
+            : null;
+        AppSnackBar.error(context, 'لم تُحفظ الإعدادات: ${msg ?? 'فشل الاتصال'}');
+      }
+    }
+    if (mounted) setState(() => _drawerSaving = false);
   }
 
   Widget _buildSettingsDrawer() {
