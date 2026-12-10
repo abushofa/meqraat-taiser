@@ -126,20 +126,37 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   /// كلمة المرور تُحفظ مع البصمة؛ إن كانت خاطئة يُطلب كتابتها عند أول دخول بالبصمة
   Future<String?> _askPassword() async {
+    final other = await BiometricService.enabledEmail();
+    if (!mounted) return null;
     final controller = TextEditingController();
     final result = await showDialog<String>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: Text('تفعيل الدخول ب${_bioLabel ?? 'البصمة'}'),
-        content: TextField(
-          controller: controller,
-          obscureText: true,
-          autofocus: true,
-          decoration: const InputDecoration(
-            labelText: 'كلمة المرور الحالية',
-            border: OutlineInputBorder(),
-          ),
-          onSubmitted: (v) => Navigator.of(ctx).pop(v),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            if (other != null && other != _email)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 12),
+                child: Text(
+                  'البصمة مفعّلة حاليًا لحساب ${BiometricService.maskEmail(other)}، '
+                  'وستنتقل إلى هذا الحساب.',
+                  style: const TextStyle(fontSize: 13, height: 1.5),
+                ),
+              ),
+            TextField(
+              controller: controller,
+              obscureText: true,
+              autofocus: true,
+              decoration: const InputDecoration(
+                labelText: 'كلمة المرور الحالية',
+                border: OutlineInputBorder(),
+              ),
+              onSubmitted: (v) => Navigator.of(ctx).pop(v),
+            ),
+          ],
         ),
         actions: [
           TextButton(

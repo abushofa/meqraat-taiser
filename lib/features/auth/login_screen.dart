@@ -177,6 +177,13 @@ class _LoginScreenState extends State<LoginScreen>
     }
     if (!mounted) return;
     final label = _bioLabel ?? 'البصمة';
+    // مفعّلة لحساب آخر على هذا الجهاز؟ التفعيل هنا ينقلها
+    final other = await BiometricService.enabledEmail();
+    if (!mounted) return;
+    final moveNote = other != null && other != email
+        ? '\n\nالبصمة مفعّلة حاليًا لحساب ${BiometricService.maskEmail(other)}، '
+            'وستنتقل إلى هذا الحساب.'
+        : '';
     // «ليس الآن» يعيد السؤال في الدخول القادم؛ «لا تسألني مجددًا» يوقفه (يبقى التفعيل من الإعدادات)
     final choice = await showDialog<String>(
       context: context,
@@ -190,7 +197,8 @@ class _LoginScreenState extends State<LoginScreen>
         title: Text('الدخول ب$label'),
         content: Text(
           'هل تريد الدخول في المرات القادمة ب$label بدل كتابة كلمة المرور؟\n\n'
-          'تُحفظ بيانات الدخول مشفّرة على هذا الجهاز فقط، ويمكنك إيقاف ذلك من الإعدادات.',
+          'تُحفظ بيانات الدخول مشفّرة على هذا الجهاز فقط، ويمكنك إيقاف ذلك من الإعدادات.'
+          '$moveNote',
           style: const TextStyle(height: 1.6),
         ),
         actionsOverflowDirection: VerticalDirection.up,
@@ -814,7 +822,21 @@ class _LoginScreenState extends State<LoginScreen>
                                     ? Icons.face
                                     : Icons.fingerprint,
                               ),
-                              label: Text('الدخول ب$_bioLabel'),
+                              // البصمة لحساب واحد على الجهاز: يظهر أيّ حساب ستفتح
+                              label: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Text('الدخول ب$_bioLabel'),
+                                  Text(
+                                    BiometricService.maskEmail(_bioEmail!),
+                                    textDirection: TextDirection.ltr,
+                                    style: const TextStyle(
+                                      fontSize: 12,
+                                      color: Color(0xFF6B7280),
+                                    ),
+                                  ),
+                                ],
+                              ),
                             ),
                           ),
                         ],

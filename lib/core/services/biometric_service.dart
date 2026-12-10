@@ -46,6 +46,14 @@ class BiometricService {
     }
   }
 
+  /// ab***@gmail.com — لإظهار الحساب المرتبط بالبصمة دون كشف البريد كاملًا
+  static String maskEmail(String email) {
+    final at = email.indexOf('@');
+    if (at <= 0) return email;
+    final local = email.substring(0, at);
+    return '${local.substring(0, local.length < 2 ? local.length : 2)}***${email.substring(at)}';
+  }
+
   /// البريد المفعّلة له البصمة على هذا الجهاز، أو null.
   static Future<String?> enabledEmail() async {
     final prefs = await SharedPreferences.getInstance();
