@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 
@@ -48,17 +50,8 @@ class _AdminHomeShellState extends State<AdminHomeShell> {
   int _studentReminderBefore = 5;
   int _studentReminderBeforeOriginal = 5;
   bool _drawerLoading = false;
-  bool _drawerSaving = false;
-
-  bool get _settingsChanged =>
-      _evEnabled != _evOriginal ||
-      _spEnabled != _spOriginal ||
-      _maxSessionDays != _maxSessionDaysOriginal ||
-      _schoolFullEnabled != _schoolFullEnabledOriginal ||
-      _schoolFullWaitMonths != _schoolFullWaitMonthsOriginal ||
-      _teacherRegEnabled != _teacherRegEnabledOriginal ||
-      _studentRegEnabled != _studentRegEnabledOriginal ||
-      _studentReminderBefore != _studentReminderBeforeOriginal;
+  // حفظ فوري لكل إعداد (الأرقام بعد توقف الضغط)
+  final Map<String, Timer> _saveTimers = {};
 
   late final List<Widget> _pages = [
     const AdminDashboardScreen(),
@@ -83,8 +76,12 @@ class _AdminHomeShellState extends State<AdminHomeShell> {
 
   @override
   void dispose() {
-    NotificationNavigationService.adminTabToOpen
-        .removeListener(_onTabRequested);
+    NotificationNavigationService.adminTabToOpen.removeListener(
+      _onTabRequested,
+    );
+    for (final t in _saveTimers.values) {
+      t.cancel();
+    }
     super.dispose();
   }
 
@@ -146,10 +143,14 @@ class _AdminHomeShellState extends State<AdminHomeShell> {
       _logout();
     } else if (value == 'help') {
       Navigator.push(
-          context, MaterialPageRoute(builder: (_) => const HelpScreen()));
+        context,
+        MaterialPageRoute(builder: (_) => const HelpScreen()),
+      );
     } else if (value == 'about') {
       Navigator.push(
-          context, MaterialPageRoute(builder: (_) => const AboutScreen()));
+        context,
+        MaterialPageRoute(builder: (_) => const AboutScreen()),
+      );
     }
   }
 
@@ -164,15 +165,12 @@ class _AdminHomeShellState extends State<AdminHomeShell> {
         setState(() {
           _evEnabled = data['email_verification_enabled'] == true;
           _spEnabled = data['strong_password_enabled'] == true;
-          _maxSessionDays =
-              (data['max_session_days'] as num?)?.toInt() ?? 3;
+          _maxSessionDays = (data['max_session_days'] as num?)?.toInt() ?? 3;
           _schoolFullEnabled = data['school_full_enabled'] == true;
           _schoolFullWaitMonths =
               (data['school_full_wait_months'] as num?)?.toInt() ?? 2;
-          _teacherRegEnabled =
-              data['teacher_registration_enabled'] == true;
-          _studentRegEnabled =
-              data['student_registration_enabled'] != false;
+          _teacherRegEnabled = data['teacher_registration_enabled'] == true;
+          _studentRegEnabled = data['student_registration_enabled'] != false;
           _studentReminderBefore =
               (data['reminder_student_before_minutes'] as num?)?.toInt() ?? 5;
           _evOriginal = _evEnabled;
@@ -190,38 +188,69 @@ class _AdminHomeShellState extends State<AdminHomeShell> {
     _scaffoldKey.currentState?.openDrawer();
   }
 
-  Future<void> _saveDrawerSettings() async {
-    setState(() => _drawerSaving = true);
-    try {
-      final dio = await ApiClient.getInstance();
-      final res = await dio.post('/admin/settings.php', data: {
-        'email_verification_enabled': _evEnabled,
-        'strong_password_enabled': _spEnabled,
-        'max_session_days': _maxSessionDays,
-        'school_full_enabled': _schoolFullEnabled,
-        'school_full_wait_months': _schoolFullWaitMonths,
-        'teacher_registration_enabled': _teacherRegEnabled,
-        'student_registration_enabled': _studentRegEnabled,
-        'reminder_student_before_minutes': _studentReminderBefore,
-      });
-      final body = res.data;
-      if (body is Map && body['ok'] == true) {
+  void _setBool(
+    String key,
+    bool v,
+    void Function(bool) set,
+    bool Function() saved,
+    void Function(bool) setSaved,
+  ) {
+    setState(() => set(v));
+    _autoSave(key, v, onSaved: () => setSaved(v), revert: () => set(saved()));
+  }
+
+  void _stepInt(
+    String key,
+    int delta,
+    int Function() get,
+    void Function(int) set,
+    int Function() saved,
+    void Function(int) setSaved,
+  ) {
+    setState(() => set(get() + delta));
+    final v = get();
+    _autoSave(
+      key,
+      v,
+      debounce: true,
+      onSaved: () => setSaved(v),
+      revert: () => set(saved()),
+    );
+  }
+
+  /// يحفظ إعدادًا واحدًا على السيرفر؛ عند الفشل يعود المفتاح لآخر قيمة محفوظة.
+  void _autoSave(
+    String key,
+    Object value, {
+    required VoidCallback onSaved,
+    required VoidCallback revert,
+    bool debounce = false,
+  }) {
+    _saveTimers.remove(key)?.cancel();
+    Future<void> send() async {
+      try {
+        final dio = await ApiClient.getInstance();
+        final res = await dio.post('/admin/settings.php', data: {key: value});
+        final body = res.data;
+        if (body is! Map || body['ok'] != true) throw Exception();
+        onSaved();
         AppSettingsService.reset();
-        _scaffoldKey.currentState?.closeDrawer();
-        if (mounted) AppSnackBar.info(context, 'تم حفظ الإعدادات.');
-      } else if (mounted) {
-        AppSnackBar.error(context, 'لم تُحفظ الإعدادات، حاول مرة أخرى.');
-      }
-    } catch (e) {
-      // كان الخطأ يُبتلع بصمت فيبدو الحفظ ناجحًا
-      if (mounted) {
+        if (mounted) AppSnackBar.success(context, 'تم الحفظ');
+      } catch (e) {
+        if (!mounted) return;
+        setState(revert);
         final msg = e is DioException && e.response?.data is Map
             ? e.response!.data['message']?.toString()
             : null;
-        AppSnackBar.error(context, 'لم تُحفظ الإعدادات: ${msg ?? 'فشل الاتصال'}');
+        AppSnackBar.error(context, 'لم يُحفظ: ${msg ?? 'فشل الاتصال'}');
       }
     }
-    if (mounted) setState(() => _drawerSaving = false);
+
+    if (debounce) {
+      _saveTimers[key] = Timer(const Duration(milliseconds: 700), send);
+    } else {
+      send();
+    }
   }
 
   Widget _buildSettingsDrawer() {
@@ -235,9 +264,10 @@ class _AdminHomeShellState extends State<AdminHomeShell> {
                 children: [
                   const Icon(Icons.settings_outlined, color: Colors.teal),
                   const SizedBox(width: 8),
-                  const Text('الإعدادات',
-                      style:
-                          TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+                  const Text(
+                    'الإعدادات',
+                    style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+                  ),
                   const Spacer(),
                   IconButton(
                     icon: const Icon(Icons.close),
@@ -256,39 +286,63 @@ class _AdminHomeShellState extends State<AdminHomeShell> {
                   children: [
                     Card(
                       shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(12)),
+                        borderRadius: BorderRadius.circular(12),
+                      ),
                       child: Column(
                         children: [
                           SwitchListTile(
                             value: _evEnabled,
-                            onChanged: (v) => setState(() => _evEnabled = v),
+                            onChanged: (v) => _setBool(
+                              'email_verification_enabled',
+                              v,
+                              (x) => _evEnabled = x,
+                              () => _evOriginal,
+                              (x) => _evOriginal = x,
+                            ),
                             title: const Text('التحقق من البريد الإلكتروني'),
-                            subtitle: const Text('إرسال كود تحقق عند التسجيل',
-                                style: TextStyle(fontSize: 12)),
+                            subtitle: const Text(
+                              'إرسال كود تحقق عند التسجيل',
+                              style: TextStyle(fontSize: 12),
+                            ),
                             secondary: const Icon(
-                                Icons.mark_email_read_outlined,
-                                color: Colors.teal),
+                              Icons.mark_email_read_outlined,
+                              color: Colors.teal,
+                            ),
                             activeThumbColor: Colors.teal,
                           ),
                           const Divider(height: 1),
                           SwitchListTile(
                             value: _spEnabled,
-                            onChanged: (v) => setState(() => _spEnabled = v),
+                            onChanged: (v) => _setBool(
+                              'strong_password_enabled',
+                              v,
+                              (x) => _spEnabled = x,
+                              () => _spOriginal,
+                              (x) => _spOriginal = x,
+                            ),
                             title: const Text('كلمة المرور القوية'),
-                            subtitle: const Text('8 أحرف + حرف كبير + رقم',
-                                style: TextStyle(fontSize: 12)),
-                            secondary: const Icon(Icons.lock_outlined,
-                                color: Colors.teal),
+                            subtitle: const Text(
+                              '8 أحرف + حرف كبير + رقم',
+                              style: TextStyle(fontSize: 12),
+                            ),
+                            secondary: const Icon(
+                              Icons.lock_outlined,
+                              color: Colors.teal,
+                            ),
                             activeThumbColor: Colors.teal,
                           ),
                           const Divider(height: 1),
                           Padding(
                             padding: const EdgeInsets.symmetric(
-                                horizontal: 16, vertical: 12),
+                              horizontal: 16,
+                              vertical: 12,
+                            ),
                             child: Row(
                               children: [
-                                const Icon(Icons.calendar_month_outlined,
-                                    color: Colors.teal),
+                                const Icon(
+                                  Icons.calendar_month_outlined,
+                                  color: Colors.teal,
+                                ),
                                 const SizedBox(width: 12),
                                 const Expanded(
                                   child: Column(
@@ -298,8 +352,10 @@ class _AdminHomeShellState extends State<AdminHomeShell> {
                                       Text('أيام الجلسات الأسبوعية'),
                                       Text(
                                         'الحد الأقصى لأيام الطالب (1–5)',
-                                        style: TextStyle(fontSize: 12,
-                                            color: Colors.grey),
+                                        style: TextStyle(
+                                          fontSize: 12,
+                                          color: Colors.grey,
+                                        ),
                                       ),
                                     ],
                                   ),
@@ -310,8 +366,14 @@ class _AdminHomeShellState extends State<AdminHomeShell> {
                                       ? Colors.teal
                                       : Colors.grey,
                                   onPressed: _maxSessionDays > 1
-                                      ? () => setState(
-                                          () => _maxSessionDays--)
+                                      ? () => _stepInt(
+                                          'max_session_days',
+                                          -1,
+                                          () => _maxSessionDays,
+                                          (x) => _maxSessionDays = x,
+                                          () => _maxSessionDaysOriginal,
+                                          (x) => _maxSessionDaysOriginal = x,
+                                        )
                                       : null,
                                 ),
                                 Text(
@@ -327,8 +389,14 @@ class _AdminHomeShellState extends State<AdminHomeShell> {
                                       ? Colors.teal
                                       : Colors.grey,
                                   onPressed: _maxSessionDays < 5
-                                      ? () => setState(
-                                          () => _maxSessionDays++)
+                                      ? () => _stepInt(
+                                          'max_session_days',
+                                          1,
+                                          () => _maxSessionDays,
+                                          (x) => _maxSessionDays = x,
+                                          () => _maxSessionDaysOriginal,
+                                          (x) => _maxSessionDaysOriginal = x,
+                                        )
                                       : null,
                                 ),
                               ],
@@ -340,29 +408,42 @@ class _AdminHomeShellState extends State<AdminHomeShell> {
                     const SizedBox(height: 16),
                     Card(
                       shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(12)),
+                        borderRadius: BorderRadius.circular(12),
+                      ),
                       child: Column(
                         children: [
                           SwitchListTile(
                             value: _schoolFullEnabled,
-                            onChanged: (v) =>
-                                setState(() => _schoolFullEnabled = v),
+                            onChanged: (v) => _setBool(
+                              'school_full_enabled',
+                              v,
+                              (x) => _schoolFullEnabled = x,
+                              () => _schoolFullEnabledOriginal,
+                              (x) => _schoolFullEnabledOriginal = x,
+                            ),
                             title: const Text('تنبيه امتلاء المقرأة'),
                             subtitle: const Text(
-                                'إظهار تنبيه بامتلاء المقرأة عند بدء تسجيل طالب جديد',
-                                style: TextStyle(fontSize: 12)),
-                            secondary: const Icon(Icons.hourglass_top,
-                                color: Colors.teal),
+                              'إظهار تنبيه بامتلاء المقرأة عند بدء تسجيل طالب جديد',
+                              style: TextStyle(fontSize: 12),
+                            ),
+                            secondary: const Icon(
+                              Icons.hourglass_top,
+                              color: Colors.teal,
+                            ),
                             activeThumbColor: Colors.teal,
                           ),
                           const Divider(height: 1),
                           Padding(
                             padding: const EdgeInsets.symmetric(
-                                horizontal: 16, vertical: 12),
+                              horizontal: 16,
+                              vertical: 12,
+                            ),
                             child: Row(
                               children: [
-                                const Icon(Icons.calendar_today_outlined,
-                                    color: Colors.teal),
+                                const Icon(
+                                  Icons.calendar_today_outlined,
+                                  color: Colors.teal,
+                                ),
                                 const SizedBox(width: 12),
                                 const Expanded(
                                   child: Column(
@@ -373,22 +454,32 @@ class _AdminHomeShellState extends State<AdminHomeShell> {
                                       Text(
                                         'تُستخدم لوضع الطالب مباشرة في قائمة الانتظار (1–12)',
                                         style: TextStyle(
-                                            fontSize: 12, color: Colors.grey),
+                                          fontSize: 12,
+                                          color: Colors.grey,
+                                        ),
                                       ),
                                     ],
                                   ),
                                 ),
                                 IconButton(
-                                  icon: const Icon(
-                                      Icons.remove_circle_outline),
-                                  color: _schoolFullEnabled &&
+                                  icon: const Icon(Icons.remove_circle_outline),
+                                  color:
+                                      _schoolFullEnabled &&
                                           _schoolFullWaitMonths > 1
                                       ? Colors.teal
                                       : Colors.grey,
-                                  onPressed: _schoolFullEnabled &&
+                                  onPressed:
+                                      _schoolFullEnabled &&
                                           _schoolFullWaitMonths > 1
-                                      ? () => setState(
-                                          () => _schoolFullWaitMonths--)
+                                      ? () => _stepInt(
+                                          'school_full_wait_months',
+                                          -1,
+                                          () => _schoolFullWaitMonths,
+                                          (x) => _schoolFullWaitMonths = x,
+                                          () => _schoolFullWaitMonthsOriginal,
+                                          (x) =>
+                                              _schoolFullWaitMonthsOriginal = x,
+                                        )
                                       : null,
                                 ),
                                 Text(
@@ -400,14 +491,23 @@ class _AdminHomeShellState extends State<AdminHomeShell> {
                                 ),
                                 IconButton(
                                   icon: const Icon(Icons.add_circle_outline),
-                                  color: _schoolFullEnabled &&
+                                  color:
+                                      _schoolFullEnabled &&
                                           _schoolFullWaitMonths < 12
                                       ? Colors.teal
                                       : Colors.grey,
-                                  onPressed: _schoolFullEnabled &&
+                                  onPressed:
+                                      _schoolFullEnabled &&
                                           _schoolFullWaitMonths < 12
-                                      ? () => setState(
-                                          () => _schoolFullWaitMonths++)
+                                      ? () => _stepInt(
+                                          'school_full_wait_months',
+                                          1,
+                                          () => _schoolFullWaitMonths,
+                                          (x) => _schoolFullWaitMonths = x,
+                                          () => _schoolFullWaitMonthsOriginal,
+                                          (x) =>
+                                              _schoolFullWaitMonthsOriginal = x,
+                                        )
                                       : null,
                                 ),
                               ],
@@ -419,14 +519,19 @@ class _AdminHomeShellState extends State<AdminHomeShell> {
                     const SizedBox(height: 16),
                     Card(
                       shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(12)),
+                        borderRadius: BorderRadius.circular(12),
+                      ),
                       child: Padding(
                         padding: const EdgeInsets.symmetric(
-                            horizontal: 16, vertical: 12),
+                          horizontal: 16,
+                          vertical: 12,
+                        ),
                         child: Row(
                           children: [
-                            const Icon(Icons.alarm_outlined,
-                                color: Colors.teal),
+                            const Icon(
+                              Icons.alarm_outlined,
+                              color: Colors.teal,
+                            ),
                             const SizedBox(width: 12),
                             Expanded(
                               child: Column(
@@ -438,7 +543,9 @@ class _AdminHomeShellState extends State<AdminHomeShell> {
                                         ? 'عند بدء الجلسة (0–15 دقيقة)'
                                         : 'بالدقائق قبل بدء الجلسة (0–15)',
                                     style: const TextStyle(
-                                        fontSize: 12, color: Colors.grey),
+                                      fontSize: 12,
+                                      color: Colors.grey,
+                                    ),
                                   ),
                                 ],
                               ),
@@ -449,8 +556,14 @@ class _AdminHomeShellState extends State<AdminHomeShell> {
                                   ? Colors.teal
                                   : Colors.grey,
                               onPressed: _studentReminderBefore > 0
-                                  ? () => setState(
-                                      () => _studentReminderBefore--)
+                                  ? () => _stepInt(
+                                      'reminder_student_before_minutes',
+                                      -1,
+                                      () => _studentReminderBefore,
+                                      (x) => _studentReminderBefore = x,
+                                      () => _studentReminderBeforeOriginal,
+                                      (x) => _studentReminderBeforeOriginal = x,
+                                    )
                                   : null,
                             ),
                             Text(
@@ -466,8 +579,14 @@ class _AdminHomeShellState extends State<AdminHomeShell> {
                                   ? Colors.teal
                                   : Colors.grey,
                               onPressed: _studentReminderBefore < 15
-                                  ? () => setState(
-                                      () => _studentReminderBefore++)
+                                  ? () => _stepInt(
+                                      'reminder_student_before_minutes',
+                                      1,
+                                      () => _studentReminderBefore,
+                                      (x) => _studentReminderBefore = x,
+                                      () => _studentReminderBeforeOriginal,
+                                      (x) => _studentReminderBeforeOriginal = x,
+                                    )
                                   : null,
                             ),
                           ],
@@ -477,67 +596,74 @@ class _AdminHomeShellState extends State<AdminHomeShell> {
                     const SizedBox(height: 16),
                     Card(
                       shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(12)),
+                        borderRadius: BorderRadius.circular(12),
+                      ),
                       child: SwitchListTile(
                         value: _studentRegEnabled,
-                        onChanged: (v) =>
-                            setState(() => _studentRegEnabled = v),
+                        onChanged: (v) => _setBool(
+                          'student_registration_enabled',
+                          v,
+                          (x) => _studentRegEnabled = x,
+                          () => _studentRegEnabledOriginal,
+                          (x) => _studentRegEnabledOriginal = x,
+                        ),
                         title: const Text('تسجيل الطلاب'),
                         subtitle: const Text(
-                            'عند الإيقاف تظهر رسالة: المقرأة ممتلئة الآن',
-                            style: TextStyle(fontSize: 12)),
-                        secondary: const Icon(Icons.school_outlined,
-                            color: Colors.teal),
+                          'عند الإيقاف تظهر رسالة: المقرأة ممتلئة الآن',
+                          style: TextStyle(fontSize: 12),
+                        ),
+                        secondary: const Icon(
+                          Icons.school_outlined,
+                          color: Colors.teal,
+                        ),
                         activeThumbColor: Colors.teal,
                       ),
                     ),
                     const SizedBox(height: 16),
                     Card(
                       shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(12)),
+                        borderRadius: BorderRadius.circular(12),
+                      ),
                       child: SwitchListTile(
                         value: _teacherRegEnabled,
-                        onChanged: (v) =>
-                            setState(() => _teacherRegEnabled = v),
+                        onChanged: (v) => _setBool(
+                          'teacher_registration_enabled',
+                          v,
+                          (x) => _teacherRegEnabled = x,
+                          () => _teacherRegEnabledOriginal,
+                          (x) => _teacherRegEnabledOriginal = x,
+                        ),
                         title: const Text('تسجيل المُقرئين'),
                         subtitle: const Text(
-                            'السماح بإرسال طلبات تسجيل مُقرئين جدد',
-                            style: TextStyle(fontSize: 12)),
-                        secondary: const Icon(Icons.record_voice_over_outlined,
-                            color: Colors.teal),
+                          'السماح بإرسال طلبات تسجيل مُقرئين جدد',
+                          style: TextStyle(fontSize: 12),
+                        ),
+                        secondary: const Icon(
+                          Icons.record_voice_over_outlined,
+                          color: Colors.teal,
+                        ),
                         activeThumbColor: Colors.teal,
                       ),
                     ),
                     const SizedBox(height: 16),
-                    if (_settingsChanged)
-                      ElevatedButton(
-                        onPressed: _drawerSaving ? null : _saveDrawerSettings,
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: Colors.teal,
-                          foregroundColor: Colors.white,
-                          minimumSize: const Size(double.infinity, 48),
-                          shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(12)),
-                        ),
-                        child: _drawerSaving
-                            ? const SizedBox(
-                                width: 20,
-                                height: 20,
-                                child: CircularProgressIndicator(
-                                    strokeWidth: 2, color: Colors.white))
-                            : const Text('حفظ'),
-                      )
-                    else
-                      OutlinedButton(
-                        onPressed: () =>
-                            _scaffoldKey.currentState?.closeDrawer(),
-                        style: OutlinedButton.styleFrom(
-                          minimumSize: const Size(double.infinity, 48),
-                          shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(12)),
-                        ),
-                        child: const Text('عودة'),
+                    const Padding(
+                      padding: EdgeInsets.only(bottom: 8),
+                      child: Text(
+                        'تُحفظ التغييرات تلقائيًا عند تغيير أي إعداد.',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(fontSize: 12, color: Colors.grey),
                       ),
+                    ),
+                    OutlinedButton(
+                      onPressed: () => _scaffoldKey.currentState?.closeDrawer(),
+                      style: OutlinedButton.styleFrom(
+                        minimumSize: const Size(double.infinity, 48),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                      ),
+                      child: const Text('عودة'),
+                    ),
                   ],
                 ),
               ),
@@ -587,28 +713,34 @@ class _AdminHomeShellState extends State<AdminHomeShell> {
             itemBuilder: (context) => const [
               PopupMenuItem<String>(
                 value: 'help',
-                child: Row(children: [
-                  Icon(Icons.help_outline),
-                  SizedBox(width: 10),
-                  Text('مساعدة'),
-                ]),
+                child: Row(
+                  children: [
+                    Icon(Icons.help_outline),
+                    SizedBox(width: 10),
+                    Text('مساعدة'),
+                  ],
+                ),
               ),
               PopupMenuItem<String>(
                 value: 'about',
-                child: Row(children: [
-                  Icon(Icons.info_outline),
-                  SizedBox(width: 10),
-                  Text('حول التطبيق'),
-                ]),
+                child: Row(
+                  children: [
+                    Icon(Icons.info_outline),
+                    SizedBox(width: 10),
+                    Text('حول التطبيق'),
+                  ],
+                ),
               ),
               PopupMenuDivider(),
               PopupMenuItem<String>(
                 value: 'logout',
-                child: Row(children: [
-                  Icon(Icons.logout, color: Colors.red),
-                  SizedBox(width: 10),
-                  Text('تسجيل الخروج'),
-                ]),
+                child: Row(
+                  children: [
+                    Icon(Icons.logout, color: Colors.red),
+                    SizedBox(width: 10),
+                    Text('تسجيل الخروج'),
+                  ],
+                ),
               ),
             ],
             child: const Padding(
@@ -621,8 +753,7 @@ class _AdminHomeShellState extends State<AdminHomeShell> {
       body: IndexedStack(index: _currentIndex, children: _pages),
       bottomNavigationBar: NavigationBar(
         selectedIndex: _currentIndex,
-        onDestinationSelected: (index) =>
-            setState(() => _currentIndex = index),
+        onDestinationSelected: (index) => setState(() => _currentIndex = index),
         destinations: const [
           NavigationDestination(
             icon: Icon(Icons.dashboard_outlined),
