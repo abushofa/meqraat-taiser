@@ -118,7 +118,9 @@ class _AgoraCallScreenState extends State<AgoraCallScreen>
     WidgetsBinding.instance.addObserver(this);
 
     WakelockPlus.enable();
-    if (Platform.isAndroid) _initForegroundService();
+    // خدمة الخلفية تبدأ داخل _initAgora بعد إذن الميكروفون: كانت تبدأ هنا بالتوازي
+    // فيتصادم طلبا الإذن (Android: "Can request only one set of permissions at a time")
+    // فيُلغى أحدهما ويعلق الآخر، وخدمة نوع microphone تفشل بلا RECORD_AUDIO.
 
     _pulseController = AnimationController(
       vsync: this,
@@ -345,9 +347,20 @@ class _AgoraCallScreenState extends State<AgoraCallScreen>
     return false;
   }
 
+  bool _fgServiceStarted = false;
+
+  Future<void> _startForegroundServiceIfAllowed() async {
+    if (!Platform.isAndroid || _fgServiceStarted) return;
+    if (!await Permission.microphone.isGranted) return;
+    _fgServiceStarted = true;
+    await _initForegroundService();
+  }
+
   Future<void> _initAgora() async {
-    await _requestBatteryOptimization();
+    // طلبات الإذن واحدًا بعد الآخر — لا بالتوازي
     await _ensureMicPermission();
+    await _requestBatteryOptimization();
+    await _startForegroundServiceIfAllowed();
     final appId = _sanitizeAppId(widget.appId);
     final token = _sanitizeToken(widget.token);
     final channelName = _sanitizeChannel(widget.channelName);
@@ -1164,6 +1177,7 @@ class _AgoraCallScreenState extends State<AgoraCallScreen>
         Permission.microphone.status.then((st) async {
           if (!st.isGranted || !mounted || !_engineReady) return;
           _awaitingMicPermission = false;
+          await _startForegroundServiceIfAllowed();
           await _engine.enableLocalAudio(false);
           await _engine.enableLocalAudio(true);
           await _engine.updateChannelMediaOptions(
