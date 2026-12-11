@@ -101,7 +101,8 @@ class _AdminPendingRequestsScreenState
     // الرفض: نافذة السبب/الإرسال/المنع بدل التأكيد العادي
     Map<String, dynamic>? endFields;
     if (action == 'reject') {
-      endFields = await MembershipEndDialog.show(context, isDelete: false);
+      endFields = await MembershipEndDialog.show(context,
+          isDelete: false, target: {'student_id': studentId});
       if (endFields == null || !mounted) return;
     } else {
       final confirmed = await AppDialogs.showConfirm(
@@ -314,7 +315,8 @@ class _AdminPendingRequestsScreenState
     // الرفض: نافذة السبب/الإرسال/المنع بدل التأكيد العادي
     Map<String, dynamic>? endFields;
     if (action == 'reject') {
-      endFields = await MembershipEndDialog.show(context, isDelete: false);
+      endFields = await MembershipEndDialog.show(context,
+          isDelete: false, target: {'teacher_id': teacherId});
       if (endFields == null || !mounted) return;
     } else {
       final confirmed = await AppDialogs.showConfirm(

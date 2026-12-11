@@ -423,7 +423,8 @@ class _AdminManageStudentsScreenState extends State<AdminManageStudentsScreen> {
     // الرفض: كان يتم مباشرة بلا تأكيد — الآن بنافذة السبب/الإرسال/المنع
     Map<String, dynamic>? endFields;
     if (action == 'reject') {
-      endFields = await MembershipEndDialog.show(context, isDelete: false);
+      endFields = await MembershipEndDialog.show(context,
+          isDelete: false, target: {'student_id': studentId});
       if (endFields == null || !mounted) return;
     }
     try {

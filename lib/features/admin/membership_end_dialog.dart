@@ -1,13 +1,19 @@
 import 'package:flutter/material.dart';
 
+import '../../core/network/api_client.dart';
+
 /// نافذة الرفض (قبل الاعتماد) أو الحذف (بعده). نوعان:
 /// - اعتذار لعدم توفر مكان: رسالة اعتذار (اختيارية)، يُحفظ في "المؤرشفون"، بلا سبب ولا منع.
 /// - مخالفة: رفض/إنهاء عضوية، مع سبب (اختياري الإرسال) ومنع إعادة التسجيل.
+/// خطوتان: الخيارات ثم «استمرار» ← معاينة الرسالة كما ستصل (قابلة للتعديل) أو
+/// «لن يُرسل إليه شيء»، ثم التنفيذ. [target] يحدد صاحب الرسالة للمعاينة:
+/// {'student_id': …} أو {'teacher_id': …} أو {'user_id': …}.
 /// تُرجع الحقول التي تُضاف إلى الطلب — أو null عند الإلغاء.
 class MembershipEndDialog {
   static Future<Map<String, dynamic>?> show(
     BuildContext context, {
     required bool isDelete,
+    required Map<String, dynamic> target,
     String? name,
     bool reasonRequired = false,
   }) {
@@ -17,6 +23,7 @@ class MembershipEndDialog {
       barrierDismissible: false,
       builder: (_) => _MembershipEndDialog(
         isDelete: isDelete,
+        target: target,
         name: name,
         reasonRequired: reasonRequired,
       ),
@@ -26,11 +33,13 @@ class MembershipEndDialog {
 
 class _MembershipEndDialog extends StatefulWidget {
   final bool isDelete;
+  final Map<String, dynamic> target;
   final String? name;
   final bool reasonRequired;
 
   const _MembershipEndDialog({
     required this.isDelete,
+    required this.target,
     required this.name,
     required this.reasonRequired,
   });
@@ -47,36 +56,90 @@ class _MembershipEndDialogState extends State<_MembershipEndDialog> {
   bool _block = false;
   bool _showRequired = false;
 
+  // الخطوة الثانية: معاينة الرسالة
+  Map<String, dynamic>? _fields; // != null ← نحن في المعاينة
+  final _message = TextEditingController();
+  String _original = ''; // النص الافتراضي من السيرفر
+  String _msgTitle = '';
+  bool _hasEmail = true;
+  bool _loadingPreview = false;
+  String? _previewError;
+
   @override
   void dispose() {
     _reason.dispose();
+    _message.dispose();
     super.dispose();
   }
 
-  void _confirm() {
+  /// «استمرار»: يتحقق من الخيارات ثم ينتقل للمعاينة
+  void _continue() {
     final r = _reason.text.trim();
+    Map<String, dynamic> fields;
     if (_capacity) {
-      Navigator.pop(context, {
+      fields = {
         'end_kind': 'capacity',
         'notify': _notify,
         'reason': r, // ملاحظة داخلية اختيارية
         'send_reason': false,
         'block': false,
-      });
-      return;
+      };
+    } else {
+      // المخالفة: السبب مطلوب في الحذف، أو إن اختير إرساله
+      if ((widget.reasonRequired || _sendReason) && r.isEmpty) {
+        setState(() => _showRequired = true);
+        return;
+      }
+      fields = {
+        'end_kind': 'violation',
+        'notify': true,
+        'reason': r,
+        'send_reason': r.isNotEmpty && _sendReason,
+        'block': _block,
+      };
     }
-    // المخالفة: السبب مطلوب في الحذف، أو إن اختير إرساله
-    if ((widget.reasonRequired || _sendReason) && r.isEmpty) {
-      setState(() => _showRequired = true);
-      return;
-    }
-    Navigator.pop(context, {
-      'end_kind': 'violation',
-      'notify': true,
-      'reason': r,
-      'send_reason': r.isNotEmpty && _sendReason,
-      'block': _block,
+    FocusScope.of(context).unfocus();
+    setState(() => _fields = fields);
+    if (fields['notify'] == true) _loadPreview();
+  }
+
+  Future<void> _loadPreview() async {
+    setState(() {
+      _loadingPreview = true;
+      _previewError = null;
     });
+    try {
+      final dio = await ApiClient.getInstance();
+      final res = await dio.post('/admin/end_message_preview.php', data: {
+        ...widget.target,
+        ..._fields!,
+      });
+      final body = res.data;
+      if (body is Map && body['ok'] == true && body['data'] is Map) {
+        final d = body['data'] as Map;
+        _original = d['text']?.toString() ?? '';
+        _msgTitle = d['title']?.toString() ?? '';
+        _hasEmail = d['has_email'] != false;
+        _message.text = _original;
+      } else {
+        _previewError = (body is Map ? body['message']?.toString() : null) ??
+            'تعذّر تحميل نص الرسالة';
+      }
+    } catch (_) {
+      _previewError = 'تعذّر تحميل نص الرسالة. تحقق من الاتصال.';
+    }
+    if (mounted) setState(() => _loadingPreview = false);
+  }
+
+  void _execute() {
+    final fields = Map<String, dynamic>.from(_fields!);
+    if (fields['notify'] == true) {
+      final text = _message.text.trim();
+      if (text.isEmpty) return;
+      // يُرسل النص فقط إن عُدّل — وإلا يبقى النص الافتراضي (أقصر في الإشعار)
+      if (text != _original.trim()) fields['message'] = text;
+    }
+    Navigator.pop(context, fields);
   }
 
   Widget _kindTile(bool capacity, String title, String subtitle) {
@@ -142,10 +205,110 @@ class _MembershipEndDialogState extends State<_MembershipEndDialog> {
     );
   }
 
+  Widget _previewStep() {
+    final f = _fields!;
+    if (f['notify'] != true) {
+      return const Padding(
+        padding: EdgeInsets.symmetric(vertical: 8),
+        child: Text(
+          'لن يُرسل إليه شيء: لا رسالة ولا إشعار ولا بريد.',
+          style: TextStyle(fontSize: 14, height: 1.6),
+        ),
+      );
+    }
+    if (_loadingPreview) {
+      return const Padding(
+        padding: EdgeInsets.all(24),
+        child: Center(child: CircularProgressIndicator()),
+      );
+    }
+    if (_previewError != null) {
+      return Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(_previewError!, style: const TextStyle(color: Colors.red)),
+          const SizedBox(height: 8),
+          TextButton.icon(
+            onPressed: _loadPreview,
+            icon: const Icon(Icons.refresh),
+            label: const Text('إعادة المحاولة'),
+          ),
+        ],
+      );
+    }
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          _hasEmail
+              ? 'تصله رسالة في التطبيق وإشعار وبريد إلكتروني بهذا النص. يمكنك تعديله:'
+              : 'تصله رسالة في التطبيق وإشعار بهذا النص (لا بريد مسجّل). يمكنك تعديله:',
+          style: const TextStyle(fontSize: 13, height: 1.5, color: Color(0xFF4B5563)),
+        ),
+        const SizedBox(height: 8),
+        if (_msgTitle.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 6),
+            child: Text('العنوان: $_msgTitle',
+                style: const TextStyle(fontWeight: FontWeight.w600)),
+          ),
+        TextField(
+          controller: _message,
+          minLines: 6,
+          maxLines: 14,
+          maxLength: 3000,
+          keyboardType: TextInputType.multiline,
+          onChanged: (_) => setState(() {}),
+          decoration: InputDecoration(
+            border: const OutlineInputBorder(),
+            errorText: _message.text.trim().isEmpty ? 'اكتب نص الرسالة' : null,
+          ),
+        ),
+        if (_message.text.trim() != _original.trim())
+          Align(
+            alignment: AlignmentDirectional.centerStart,
+            child: TextButton.icon(
+              onPressed: () => setState(() => _message.text = _original),
+              icon: const Icon(Icons.undo, size: 18),
+              label: const Text('استعادة النص الأصلي'),
+            ),
+          ),
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final who = (widget.name ?? '').trim();
     final title = widget.isDelete ? 'حذف' : 'رفض';
+
+    if (_fields != null) {
+      final sending = _fields!['notify'] == true;
+      final canRun = !sending ||
+          (!_loadingPreview &&
+              _previewError == null &&
+              _message.text.trim().isNotEmpty);
+      return AlertDialog(
+        title: Text(sending ? 'الرسالة التي ستُرسل' : (who.isEmpty ? title : '$title: $who')),
+        content: GestureDetector(
+          onTap: () => FocusScope.of(context).unfocus(),
+          behavior: HitTestBehavior.translucent,
+          child: SingleChildScrollView(child: _previewStep()),
+        ),
+        actions: [
+          ElevatedButton(
+            onPressed: () => setState(() => _fields = null),
+            child: const Text('رجوع'),
+          ),
+          TextButton(
+            onPressed: canRun ? _execute : null,
+            style: TextButton.styleFrom(foregroundColor: Colors.red),
+            child: Text(title),
+          ),
+        ],
+      );
+    }
 
     final children = <Widget>[
       _kindTile(true, 'اعتذار لعدم توفر مكان',
@@ -231,9 +394,8 @@ class _MembershipEndDialogState extends State<_MembershipEndDialog> {
           child: const Text('إلغاء'),
         ),
         TextButton(
-          onPressed: _confirm,
-          style: TextButton.styleFrom(foregroundColor: Colors.red),
-          child: Text(title),
+          onPressed: _continue,
+          child: const Text('استمرار'),
         ),
       ],
     );

@@ -173,6 +173,7 @@ class _AdminDirectoryScreenState extends State<AdminDirectoryScreen>
       final endFields = await MembershipEndDialog.show(
         context,
         isDelete: true,
+        target: {'user_id': userId},
         name: user['name']?.toString(),
         reasonRequired: true,
       );
