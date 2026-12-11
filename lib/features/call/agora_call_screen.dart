@@ -10,6 +10,7 @@ import '../../core/services/review_service.dart';
 import 'package:audio_session/audio_session.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
 import 'package:permission_handler/permission_handler.dart';
+import '../../core/widgets/app_dialogs.dart';
 
 @pragma('vm:entry-point')
 void startCallback() {
@@ -299,8 +300,54 @@ class _AgoraCallScreenState extends State<AgoraCallScreen>
 
   bool _isOutOfFocus(int uid) => widget.focusUid != null && uid != widget.focusUid;
 
+  // ذهب لإعدادات التطبيق ليسمح بالميكروفون — عند العودة نعيد تشغيل الالتقاط
+  bool _awaitingMicPermission = false;
+
+  /// الميكروفون شرط ليسمعه الطرف الآخر. كانت بعض طرق فتح الجلسة (بدء جلسة من
+  /// لوحة المقرئ، شاشة الطلاب، الجلسات) لا تطلبه، فيدخل بلا صوت دون أي رسالة.
+  Future<void> _ensureMicPermission() async {
+    var mic = await Permission.microphone.status;
+    if (!mic.isGranted) mic = await Permission.microphone.request();
+    if (mic.isGranted || !mounted) return;
+    final open = await AppDialogs.showConfirm(
+      context: context,
+      title: 'الميكروفون غير مسموح',
+      message: 'لم يُسمح للتطبيق باستعمال الميكروفون، فلن يسمعك الطرف الآخر.\n\n'
+          'اضغط «فتح الإعدادات» ثم الأذونات ← الميكروفون ← «السماح»، وارجع إلى الجلسة.',
+      confirmText: 'فتح الإعدادات',
+      cancelText: 'متابعة بدونه',
+      icon: Icons.mic_off,
+      iconColor: Colors.red,
+    );
+    if (open) {
+      _awaitingMicPermission = true;
+      await openAppSettings();
+    }
+  }
+
+  /// الكاميرا تُطلب عند تشغيلها فقط. يُرجع false إن لم يُسمح بها.
+  Future<bool> _ensureCameraPermission() async {
+    var cam = await Permission.camera.status;
+    if (!cam.isGranted) cam = await Permission.camera.request();
+    if (cam.isGranted) return true;
+    if (!mounted) return false;
+    final open = await AppDialogs.showConfirm(
+      context: context,
+      title: 'الكاميرا غير مسموحة',
+      message: 'لم يُسمح للتطبيق باستعمال الكاميرا، فلا تظهر صورتك للطرف الآخر.\n\n'
+          'اضغط «فتح الإعدادات» ثم الأذونات ← الكاميرا ← «السماح»، ثم شغّل الكاميرا من جديد.',
+      confirmText: 'فتح الإعدادات',
+      cancelText: 'إلغاء',
+      icon: Icons.videocam_off,
+      iconColor: Colors.red,
+    );
+    if (open) await openAppSettings();
+    return false;
+  }
+
   Future<void> _initAgora() async {
     await _requestBatteryOptimization();
+    await _ensureMicPermission();
     final appId = _sanitizeAppId(widget.appId);
     final token = _sanitizeToken(widget.token);
     final channelName = _sanitizeChannel(widget.channelName);
@@ -740,6 +787,7 @@ class _AgoraCallScreenState extends State<AgoraCallScreen>
   Future<void> _toggleLocalVideoDirectly() async {
     if (!_engineReady) return;
     final newValue = !_localVideoEnabled;
+    if (newValue && !await _ensureCameraPermission()) return;
     if (newValue) {
       await _engine.enableLocalVideo(true);
       await _engine.startPreview();
@@ -1110,6 +1158,22 @@ class _AgoraCallScreenState extends State<AgoraCallScreen>
     } else if (state == AppLifecycleState.resumed && _engineReady) {
       _engine.setEnableSpeakerphone(_speakerEnabled);
       debugPrint("App resumed");
+
+      // عاد من الإعدادات بعد السماح بالميكروفون: إعادة تشغيل الالتقاط والإرسال
+      if (_awaitingMicPermission) {
+        Permission.microphone.status.then((st) async {
+          if (!st.isGranted || !mounted || !_engineReady) return;
+          _awaitingMicPermission = false;
+          await _engine.enableLocalAudio(false);
+          await _engine.enableLocalAudio(true);
+          await _engine.updateChannelMediaOptions(
+            ChannelMediaOptions(
+              publishMicrophoneTrack: true,
+              publishCameraTrack: _localVideoEnabled,
+            ),
+          );
+        });
+      }
 
       if (_isXiaomi) {
         _engine.enableAudio();
