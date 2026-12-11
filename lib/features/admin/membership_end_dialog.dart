@@ -290,7 +290,24 @@ class _MembershipEndDialogState extends State<_MembershipEndDialog> {
               _previewError == null &&
               _message.text.trim().isNotEmpty);
       return AlertDialog(
-        title: Text(sending ? 'الرسالة التي ستُرسل' : (who.isEmpty ? title : '$title: $who')),
+        title: Row(
+          children: [
+            // رجوع للخيارات
+            IconButton(
+              onPressed: () => setState(() => _fields = null),
+              icon: const Icon(Icons.arrow_back),
+              tooltip: 'رجوع',
+              padding: EdgeInsets.zero,
+              constraints: const BoxConstraints(),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(sending
+                  ? 'الرسالة التي ستُرسل'
+                  : (who.isEmpty ? title : '$title: $who')),
+            ),
+          ],
+        ),
         content: GestureDetector(
           onTap: () => FocusScope.of(context).unfocus(),
           behavior: HitTestBehavior.translucent,
@@ -298,13 +315,13 @@ class _MembershipEndDialogState extends State<_MembershipEndDialog> {
         ),
         actions: [
           ElevatedButton(
-            onPressed: () => setState(() => _fields = null),
-            child: const Text('رجوع'),
+            onPressed: () => Navigator.pop(context),
+            child: const Text('إلغاء'),
           ),
           TextButton(
             onPressed: canRun ? _execute : null,
             style: TextButton.styleFrom(foregroundColor: Colors.red),
-            child: Text(title),
+            child: const Text('استمرار'),
           ),
         ],
       );
@@ -395,6 +412,7 @@ class _MembershipEndDialogState extends State<_MembershipEndDialog> {
         ),
         TextButton(
           onPressed: _continue,
+          style: TextButton.styleFrom(foregroundColor: Colors.red),
           child: const Text('استمرار'),
         ),
       ],
